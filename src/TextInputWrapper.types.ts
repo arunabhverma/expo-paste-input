@@ -2,7 +2,7 @@ import type { ViewProps } from "react-native";
 
 export type PasteEventPayload =
   | { type: "text"; value: string }
-  | { type: "images"; uris: string[] }
+  | { type: "images"; uris: string[]; text?: string }
   | { type: "unsupported" };
 
 export interface TextInputWrapperViewProps extends ViewProps {
@@ -13,8 +13,8 @@ export interface TextInputWrapperViewProps extends ViewProps {
   onPaste?: (payload: PasteEventPayload) => void;
 
   /**
-   * When true, the Paste option is hidden from the context menu and all paste
-   * actions are blocked — content will not be inserted and `onPaste` will not fire.
+   * Hide native Paste actions and suppress paste events and rich content.
+   * Ordinary typing and keyboard input remain enabled.
    * @default false
    */
   disabled?: boolean;

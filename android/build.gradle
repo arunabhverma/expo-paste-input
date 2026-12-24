@@ -4,13 +4,13 @@ plugins {
 }
 
 group = 'expo.modules.pasteinput'
-version = '0.7.6'
+version = new groovy.json.JsonSlurper().parse(file('../package.json')).version
 
 android {
   namespace "expo.modules.pasteinput"
   defaultConfig {
     versionCode 1
-    versionName "0.7.6"
+    versionName project.version.toString()
   }
   lintOptions {
     abortOnError false
@@ -18,5 +18,7 @@ android {
 }
 
 dependencies {
-  implementation "androidx.exifinterface:exifinterface:1.3.7"
+  testImplementation "junit:junit:4.13.2"
+  testImplementation "org.robolectric:robolectric:4.14.1"
+  testImplementation "androidx.exifinterface:exifinterface:1.3.7"
 }

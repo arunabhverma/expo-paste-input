@@ -1,13 +1,15 @@
 {
   "name": "expo-paste-input",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "A wrapper around React Native TextInput to paste images and GIFs from the clipboard (iOS, Android, Web)",
   "main": "build/index.js",
   "types": "build/index.d.ts",
   "files": [
     "build",
-    "android",
-    "ios",
+    "android/build.gradle",
+    "android/src/main",
+    "ios/*.swift",
+    "ios/*.podspec",
     "src",
     "expo-module.config.json",
     "README.md",
@@ -16,7 +18,8 @@
   "scripts": {
     "build": "expo-module build",
     "clean": "expo-module clean",
-    "lint": "expo-module lint",
+    "lint": "expo-module lint tests/wrapper.test.tsx",
+    "typecheck": "tsc --noEmit -p tests",
     "test": "expo-module test",
     "prepare": "expo-module prepare",
     "prepublishOnly": "expo-module prepublishOnly",
@@ -46,9 +49,11 @@
   "homepage": "https://github.com/arunabhverma/expo-paste-input#readme",
   "dependencies": {},
   "devDependencies": {
+    "@testing-library/react-native": "^13.2.0",
     "@types/react": "~19.1.0",
     "expo-module-scripts": "^5.0.8",
     "expo": "^54.0.27",
+    "jest-expo": "~54.0.13",
     "react-native": "0.81.5"
   },
   "peerDependencies": {

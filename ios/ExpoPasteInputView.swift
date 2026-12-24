@@ -30,11 +30,21 @@ private enum MediaPayload {
 }
 
 class ExpoPasteInputView: ExpoView {
-  private let onPaste = EventDispatcher()
+  let onPaste = EventDispatcher()
+  var pasteboard: UIPasteboard { .general }
   private let mediaProcessingQueue = DispatchQueue(label: "expo.modules.pasteinput.media-processing", qos: .userInitiated)
   private var textInputView: UIView?
   private var isMonitoring: Bool = false
-  var disabled: Bool = false
+  private var generation = 0
+  var disabled = false {
+    didSet {
+      guard oldValue != disabled else { return }
+      generation += 1
+      if #available(iOS 18.0, *), let textInputView {
+        setAdaptiveImageGlyphSupport(!disabled, for: textInputView)
+      }
+    }
+  }
   private var textDidChangeObserver: NSObjectProtocol?
   private weak var observedTextView: UITextView?
   private var isSanitizingAttachments: Bool = false
@@ -92,8 +102,18 @@ class ExpoPasteInputView: ExpoView {
     startMonitoring()
   }
 
+  override func willRemoveSubview(_ subview: UIView) {
+    if let input = textInputView, input === subview || input.isDescendant(of: subview) {
+      stopMonitoring()
+    }
+    super.willRemoveSubview(subview)
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
+    if let input = textInputView, !input.isDescendant(of: self) {
+      stopMonitoring()
+    }
     if !isMonitoring {
       startMonitoring()
     }
@@ -141,7 +161,7 @@ class ExpoPasteInputView: ExpoView {
 
     if #available(iOS 18.0, *) {
       originalAdaptiveImageGlyphSupport = currentAdaptiveImageGlyphSupport(for: view)
-      setAdaptiveImageGlyphSupport(true, for: view)
+      setAdaptiveImageGlyphSupport(!disabled, for: view)
     } else {
       originalAdaptiveImageGlyphSupport = nil
     }
@@ -157,6 +177,7 @@ class ExpoPasteInputView: ExpoView {
   }
   
   private func restoreTextInput(_ view: UIView) {
+    generation += 1
     if #available(iOS 18.0, *),
        let originalAdaptiveImageGlyphSupport {
       setAdaptiveImageGlyphSupport(originalAdaptiveImageGlyphSupport, for: view)
@@ -245,7 +266,7 @@ class ExpoPasteInputView: ExpoView {
           // Check if this text input is associated with a wrapper
           guard let weakWrapper = objc_getAssociatedObject(object, &textInputWrapperKey) as? WeakWrapper,
                 let wrapper = weakWrapper.value else {
-            // Not our text input — call original and return
+            // Preserve the original action on unwrapped inputs.
             if let originalIMP = originalPasteIMP {
               typealias OriginalIMP = @convention(c) (AnyObject, Selector, Any?) -> Void
               let originalFunction = unsafeBitCast(originalIMP, to: OriginalIMP.self)
@@ -254,10 +275,9 @@ class ExpoPasteInputView: ExpoView {
             return
           }
 
-          // Paste is disabled — block entirely (no native fallthrough)
           guard !wrapper.disabled else { return }
 
-          let pasteboard = UIPasteboard.general
+          let pasteboard = wrapper.pasteboard
           
           // CRITICAL: Check for GIFs FIRST using explicit type queries
           // This gets raw data without triggering UIImage conversion
@@ -284,9 +304,7 @@ class ExpoPasteInputView: ExpoView {
           
           // If we have a GIF, process it immediately without touching hasImages
           if hasGIF {
-            DispatchQueue.main.async {
-              wrapper.processPasteboardContent()
-            }
+            wrapper.processPasteboardContent(pasteboard)
             return // Don't call original paste for GIFs
           }
           
@@ -317,21 +335,20 @@ class ExpoPasteInputView: ExpoView {
           
           // If we found potential image data, process it
           if hasImageData {
-            DispatchQueue.main.async {
-              wrapper.processPasteboardContent()
-            }
+            wrapper.processPasteboardContent(pasteboard)
             return // Don't call original paste for images
           }
           
           // Fallback: check hasImages only if no image data found in items
           // This is safer as we've already checked for GIFs above
           if pasteboard.hasImages || wrapper.hasPasteboardData(forAnyTypeIn: wrapper.webpTypes, pasteboard: pasteboard) {
-            DispatchQueue.main.async {
-              wrapper.processPasteboardContent()
-            }
+            wrapper.processPasteboardContent(pasteboard)
             return // Don't call original paste for images
           }
           
+          // Capture the text now, since another paste can change the pasteboard.
+          let text = pasteboard.string
+          let token = wrapper.generation
           // Handle text - call original paste first, then notify
           if let originalIMP = originalPasteIMP {
             typealias OriginalIMP = @convention(c) (AnyObject, Selector, Any?) -> Void
@@ -340,9 +357,10 @@ class ExpoPasteInputView: ExpoView {
           }
           
           // Notify about text paste
-          if pasteboard.hasStrings {
-            DispatchQueue.main.async {
-              wrapper.processTextPaste()
+          if let text, !text.isEmpty {
+            DispatchQueue.main.async { [weak wrapper] in
+              guard let wrapper, !wrapper.disabled, wrapper.generation == token else { return }
+              wrapper.handleTextPaste(text)
             }
           }
         }
@@ -368,14 +386,14 @@ class ExpoPasteInputView: ExpoView {
       if class_getInstanceMethod(viewClass, swizzledAdaptiveGlyphSelector) == nil {
         let swizzledImplementation: @convention(block) (AnyObject, AnyObject, UITextRange?) -> Void = { object, glyphObject, replacementRange in
           guard let weakWrapper = objc_getAssociatedObject(object, &textInputWrapperKey) as? WeakWrapper,
-                let wrapper = weakWrapper.value,
-                !wrapper.disabled else {
+                let wrapper = weakWrapper.value else {
             typealias OriginalIMP = @convention(c) (AnyObject, Selector, AnyObject, UITextRange?) -> Void
             let originalFunction = unsafeBitCast(originalAdaptiveGlyphIMP, to: OriginalIMP.self)
             originalFunction(object, adaptiveGlyphSelector, glyphObject, replacementRange)
             return
           }
 
+          guard !wrapper.disabled else { return }
           guard let adaptiveGlyph = glyphObject as? NSAdaptiveImageGlyph else {
             typealias OriginalIMP = @convention(c) (AnyObject, Selector, AnyObject, UITextRange?) -> Void
             let originalFunction = unsafeBitCast(originalAdaptiveGlyphIMP, to: OriginalIMP.self)
@@ -506,7 +524,7 @@ class ExpoPasteInputView: ExpoView {
   }
 
   private func handleTextViewDidChange(_ textView: UITextView) {
-    guard observedTextView === textView, !isSanitizingAttachments, !disabled else {
+    guard observedTextView === textView, !isSanitizingAttachments else {
       return
     }
 
@@ -552,12 +570,15 @@ class ExpoPasteInputView: ExpoView {
       return
     }
 
+    // UIKit may have already inserted a sticker before this notification.
     sanitizeAttachments(in: textView, ranges: attachmentRanges)
-
+    guard !disabled else { return }
     emitImagesAsync(for: mediaPayloads)
   }
 
-  private func emitImagesAsync(for payloads: [MediaPayload]) {
+  private func emitImagesAsync(for payloads: [MediaPayload], text: String? = nil) {
+    let token = generation
+    let queue = mediaProcessingQueue
     mediaProcessingQueue.async { [weak self] in
       guard let self else {
         return
@@ -566,7 +587,12 @@ class ExpoPasteInputView: ExpoView {
       let uris = self.temporaryFileURIs(for: payloads)
 
       DispatchQueue.main.async { [weak self] in
-        guard let self else {
+        guard let self, self.generation == token, !self.disabled else {
+          queue.async {
+            for uri in uris {
+              if let url = URL(string: uri) { try? FileManager.default.removeItem(at: url) }
+            }
+          }
           return
         }
 
@@ -575,7 +601,7 @@ class ExpoPasteInputView: ExpoView {
           return
         }
 
-        self.emitImages(uris: uris)
+        self.emitImages(uris: uris, text: text)
       }
     }
   }
@@ -707,9 +733,10 @@ class ExpoPasteInputView: ExpoView {
     return true
   }
   
-  private func processPasteboardContent() {
-    // This method is only called for image pastes
-    let pasteboard = UIPasteboard.general
+  private func processPasteboardContent(_ pasteboard: UIPasteboard) {
+    // Only explicit clipboard pastes carry text. Keyboard stickers and attachment
+    // notifications must never fetch unrelated strings from the clipboard.
+    let text = pasteboard.strings?.filter { !$0.isEmpty }.joined(separator: "\n")
     
     let staticImageTypes = [
       "public.png",
@@ -847,7 +874,7 @@ class ExpoPasteInputView: ExpoView {
       return
     }
 
-    emitImagesAsync(for: mediaPayloads)
+    emitImagesAsync(for: mediaPayloads, text: text)
   }
   
   /// Detects if the given data is a GIF by checking for GIF87a or GIF89a header
@@ -892,19 +919,6 @@ class ExpoPasteInputView: ExpoView {
     return "png"
   }
   
-  private func processTextPaste() {
-    // This method is only called for text pastes
-    let pasteboard = UIPasteboard.general
-    
-    // Check for text using pasteboard.string
-    if let text = pasteboard.string, !text.isEmpty {
-      handleTextPaste(text)
-      return
-    }
-    
-    // No text found - don't trigger unsupported, just ignore
-  }
-  
   private func handleTextPaste(_ text: String) {
     onPaste([
       "type": "text",
@@ -918,15 +932,14 @@ class ExpoPasteInputView: ExpoView {
     ])
   }
 
-  private func emitImages(uris: [String]) {
+  private func emitImages(uris: [String], text: String?) {
     guard !uris.isEmpty else {
       return
     }
 
-    onPaste([
-      "type": "images",
-      "uris": uris
-    ])
+    var event: [String: Any] = ["type": "images", "uris": uris]
+    if let text, !text.isEmpty { event["text"] = text }
+    onPaste(event)
   }
 
   private func temporaryFileURIs(for payloads: [MediaPayload]) -> [String] {
