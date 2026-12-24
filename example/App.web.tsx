@@ -153,7 +153,7 @@ const InputToolbar = () => {
               selectionColor={Color(theme.colors.primary).alpha(0.3).toString()}
               style={[
                 styles.input,
-                { color: theme.colors.text, outline: "none" },
+                { color: theme.colors.text, outlineWidth: 0 },
               ]}
             />
           </Animated.View>

@@ -97,6 +97,8 @@ const InputToolbar = () => {
 
   const onPaste = (payload: PasteEventPayload) => {
     if (payload.type === "images") {
+      const caption = payload.text;
+      if (caption) setValue((current) => current + caption);
       setAttachments((prev) => [
         ...prev,
         ...payload.uris.map((uri) => ({ id: createRandomString(), uri })),

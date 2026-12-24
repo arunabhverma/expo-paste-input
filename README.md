@@ -27,6 +27,8 @@ See the original demo on [Twitter](https://x.com/iamarunabh/status/1997738168247
 
 ## Installation
 
+Version 0.3.0 requires **Expo SDK 53 or newer**. Apps on older SDKs can stay on 0.2.2.
+
 ### Quick install
 
 ```bash
@@ -64,7 +66,9 @@ export default function MyInput() {
   return (
     <TextInputWrapper
       onPaste={(payload) => {
-        console.log(payload);
+        if (payload.type === "images") {
+          console.log(payload.uris, payload.text);
+        }
       }}
     >
       <TextInput placeholder="Paste here..." />
@@ -80,7 +84,8 @@ export default function MyInput() {
 | Prop     | Type                                   | Description                                                                        |
 | -------- | -------------------------------------- | ---------------------------------------------------------------------------------- |
 | children | `React.ReactElement`                   | The `TextInput` (or any custom input) you want to wrap.                            |
-| onPaste  | `(payload: PasteEventPayload) => void` | Callback fired when a paste event is detected. Receives pasted text or image URIs. |
+| onPaste  | `(payload: PasteEventPayload) => void` | Callback fired when a paste event is detected. Receives text, image URIs with optional text, or an unsupported event. |
+| disabled | `boolean` | Hides native Paste actions and suppresses paste events and rich content. Defaults to `false`. |
 
 ---
 
@@ -89,15 +94,19 @@ export default function MyInput() {
 ```ts
 type PasteEventPayload =
   | { type: "text"; value: string }
-  | { type: "images"; uris: string[] }
+  | { type: "images"; uris: string[]; text?: string }
   | { type: "unsupported" };
 ```
 
 - `text` → pasted text
-- `images` → local file URIs (`file://...`)
+- `images` → local file URIs (`file://...`) and optional `text` from the same paste
 - `unsupported` → anything else
 
 ---
+
+When a clipboard contains both images and text, the wrapper consumes the paste and sends one `images` event. Use `payload.text` to insert the caption where you want it. Multiple nonempty text items are joined with a newline. Image-only events omit `text`. Text-only pastes still use the input’s native insertion behavior.
+
+`disabled` leaves the input editable. Keyboards that send text as ordinary keystrokes can still type into it. Use the input’s own `editable` prop to prevent all editing.
 
 ## Why a wrapper?
 
@@ -134,7 +143,8 @@ This means:
 
 - Uses `OnReceiveContentListener` + `ActionMode`
 - Prevents Android "Can't paste images" toast
-- Saves pasted media to cache
+- Copies the original file to cache on a background thread. The original format, animation, quality, and EXIF orientation are preserved. Use an EXIF-aware viewer to display camera photos.
+- Original files can contain metadata such as GPS coordinates. Remove sensitive metadata before sharing if needed.
 - Stickers and images are handled through regular clipboard/content APIs
 
 ---
@@ -142,7 +152,7 @@ This means:
 ## Notes
 
 - Image URIs are temporary files, move them if you need persistence.
-- Text paste events fire after the text is inserted.
+- Text-only paste events report the clipboard value. Use `onChangeText` to read the updated input.
 - Image paste events prevent default paste (since TextInput can't render images).
 - Web is currently a no-op implementation.
 
